@@ -2,13 +2,14 @@
 
 > 状态：当前实现
 > 范围：`.github/workflows/*.yml`、`scripts/cicd`
-> 更新日期：2026-12-18
+> 更新日期：2026-12-29
 
 ## 概览
 
 CI 按 `pull_request` 和 `nightly` 两种流程：
 
 - `pull_request` 包含 PR Code（代码测试）与 PR Image（镜像构建与测试）两条入口。
+- PR Image 由 PR 下的 `/ci-image-build` 评论触发，不随 PR 事件自动运行。
 - `nightly` 与 PR Code 共用 `test-pipeline.yml`，但不过滤 `slow` 用例，因此覆盖范围比 PR 更完整。
 
 ### pull_request 流程
@@ -17,15 +18,15 @@ CI 按 `pull_request` 和 `nightly` 两种流程：
 
 - `docs_only`：仅文档变更；跳过测试，Gate 直接通过。
 - `code`：常规代码变更；`pr-code.yml` 执行完整 PR profile。
-- `image`：仅镜像相关变更；已配置的 NPU Dockerfile 由 `pr-image.yml` 构建并测试，未映射的 NPU Dockerfile 记录 warning 后放行，非 NPU Dockerfile 暂不接入。
-- `mixed`：Dockerfile 与代码同时变更；`pr-code` 验证未变动的已配置镜像，`pr-image` 验证已配置的变动 NPU 镜像。
+- `image`：仅镜像相关变更；评论 `/ci-image-build` 后，已配置的 NPU Dockerfile 由 `pr-image.yml` 构建并测试，未映射的 NPU Dockerfile 记录 warning 后放行，非 NPU Dockerfile 暂不接入。
+- `mixed`：Dockerfile 与代码同时变更；`pr-code` 验证未变动的已配置镜像，`pr-image` 在评论触发后验证已配置的变动 NPU 镜像。
 
 ```mermaid
 flowchart TD
     PR["Pull Request"] --> Changes["变更文件"]
 
     Changes -->|"代码、文档或混合变更"| CodeWF["pr-code.yml<br/>pull_request"]
-    Changes -->|"docker/npu/Dockerfile*"| ImageWF["pr-image.yml<br/>pull_request_target"]
+    Comment["PR 评论 /ci-image-build"] --> ImageWF["pr-image.yml<br/>issue_comment"]
 
     subgraph CodePath["PR Code"]
         CodeWF --> Classify["cicd classify"]
@@ -38,7 +39,7 @@ flowchart TD
     end
 
     subgraph ImagePath["PR Image"]
-        ImageWF --> Approval["fork PR：校验 ci:image:build 标签"]
+        ImageWF --> Approval["门禁：评论者 + fork PR 标签"]
         Approval --> Select["image plan：选择变更镜像"]
         Select --> Build["image-pipeline.yml<br/>构建或复用 content tag"]
         Build --> Candidate["test-pipeline.yml<br/>仅测试变动镜像对应用例"]
@@ -131,10 +132,12 @@ PR 与 Nightly 的执行差异：
 - 代码：其余文件，包括 `ci_config.yml`、测试和 workflow。
 
 PR 路由使用 checkout 后的 `HEAD^1...HEAD` 净变更。`pr-code.yml` 只有在全部变更都匹配
-`docker/**/Dockerfile*` 时才不触发；`pr-image.yml` 只在命中
-`docker/npu/Dockerfile*` 时触发。
+`docker/**/Dockerfile*` 时才不触发；`pr-image.yml` 由 PR 评论触发，是否命中
+`docker/npu/Dockerfile*` 由 `cicd image plan` 判定。
 
 ### PR 路由
+
+PR Image 一列以 PR 下评论 `/ci-image-build` 为前提；没有评论就不会运行镜像流程。
 
 | 场景 | 触发条件 | PR Code | PR Image | 合入 `main` |
 |---|---|---|---|---|
@@ -159,16 +162,18 @@ PR 路由使用 checkout 后的 `HEAD^1...HEAD` 净变更。`pr-code.yml` 只有
 | Nightly 定时 | 每天北京时间 `00:17`（UTC `16:17`）由 `schedule` 触发 | 使用 `nightly` profile 复用 `test-pipeline.yml`；运行 `slow` 用例并保存 checkpoint；不构建或 promote 镜像 |
 | Nightly 手动 | `workflow_dispatch` 触发 `nightly.yml` | 同 Nightly 定时 |
 | 镜像手动流程 | `workflow_dispatch` 触发 `image-pipeline.yml`，输入已配置的 Dockerfile | 构建或复用 content tag；执行候选测试；测试通过后 promote 稳定 alias |
+| 镜像 PR 构建 | PR 下评论 `/ci-image-build`；fork PR 需带 `ci:image:build` 标签 | 校验评论者与标签；构建或复用 content tag；执行候选测试；不 promote |
 | 合入 `main` | `docker/npu/Dockerfile*` 随 PR 合入 `main` | `image-promote.yml` promote 已配置且存在的镜像；未映射或已删除的 Dockerfile 跳过；配置不一致时失败 |
 | PR Ruff 检查 | 面向 `main` 的 PR 或手动触发 `check-pr-code.yml` | 对实际净变更中的 Python 文件执行 `ruff check`；无 Python 变更时跳过 |
 
 补充说明：
 
-- Fork PR 构建镜像前需带有 `ci:image:build` 标签；同仓 PR 不要求。
+- 镜像构建由 PR 评论 `/ci-image-build` 触发；只有 PR 作者或维护者（`OWNER`、`MEMBER`、`COLLABORATOR`）可以触发。
+- Fork PR 还需维护者先加 `ci:image:build` 标签；同仓 PR 不要求。
 - 删除 Dockerfile 时必须同步清理 `ci_config.yml` 中的映射及 profile 引用；否则配置加载失败是预期行为。
 - `mixed` 仅按 `ci_config.yml` 中配置的镜像拆分：发生变更的配置镜像由 PR Image 构建并测试；其余未变化的配置镜像由 PR Code 测试。
 - 纯 Dockerfile 变更不触发 `pr-code.yml`；同时修改文档时，`pr-code.yml` 会触发，但 `image` 和 `docs_only` 场景不会运行测试用例。
-- 镜像 PR 在 fork 上通过 `ci:image:build` 标签授权；添加其他标签时，`approval` 及后续流程会被跳过，不会重新构建或测试镜像。
+- 其他评论不会触发 `pr-image.yml`；`approval` 被跳过，后续流程不构建也不测试镜像。
 
 ## 执行域
 
@@ -211,7 +216,8 @@ PR 路由使用 checkout 后的 `HEAD^1...HEAD` 净变更。`pr-code.yml` 只有
 | `image build` | `ImageSpec` | digest-pinned `ResolvedImage` | 复用或构建 content tag；`--force` 时重建 |
 | `image promote` | 目标 digest | 稳定 alias | 写入 alias 并回读 manifest 校验 |
 
-候选测试由执行域完成。手动 `image-pipeline.yml` 只在候选测试成功后 promote；
+候选测试由执行域完成。`image-pipeline.yml` 在 `promote=true` 且候选测试成功后 promote；
+手动触发的 `promote` 默认为 `true`，PR 评论触发时为 `false`；
 合入 `main` 的 push promote 不重新测试，也不再校验测试产物，依赖 PR 阶段的
 `image-gate` 已通过。
 

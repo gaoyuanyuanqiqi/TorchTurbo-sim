@@ -7,10 +7,6 @@ on:
         required: false
         default: ""
         type: string
-      allow_unsafe_pr_checkout:
-        required: false
-        default: false
-        type: boolean
       ci_type:
         required: false
         default: pull_request
@@ -64,7 +60,6 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.checkout_ref || github.sha }}
           persist-credentials: false
-          allow-unsafe-pr-checkout: ${{ inputs.allow_unsafe_pr_checkout }}
 
       - uses: ./.github/actions/setup-ci
 
@@ -124,7 +119,6 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}
           persist-credentials: false
-          allow-unsafe-pr-checkout: ${{ inputs.allow_unsafe_pr_checkout }}
 
       - uses: ./.github/actions/setup-ci
 
@@ -174,7 +168,6 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}
           persist-credentials: false
-          allow-unsafe-pr-checkout: ${{ inputs.allow_unsafe_pr_checkout }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -213,7 +206,6 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}
           persist-credentials: false
-          allow-unsafe-pr-checkout: ${{ inputs.allow_unsafe_pr_checkout }}
 
       - uses: ./.github/actions/setup-ci
 

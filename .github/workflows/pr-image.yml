@@ -1,11 +1,8 @@
 name: PR Image
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
-    branches: [main]
-    paths:
-      - "docker/npu/Dockerfile*"
+  issue_comment:
+    types: [created]
 
 permissions:
   contents: read
@@ -13,28 +10,52 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-image-pr-${{ github.event.pull_request.number }}
+  group: ci-image-pr-${{ github.event.issue.number }}
   cancel-in-progress: true
 
 jobs:
   approval:
     name: Approval
     if: >-
-      github.event.pull_request.state == 'open' &&
-      (github.event.action != 'labeled' ||
-      github.event.label.name == 'ci:image:build')
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/ci-image-build')
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 5
     steps:
-      - name: Require label for fork image builds
-        if: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+      - name: Check comment and authorization
         env:
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+          ASSOCIATION: ${{ github.event.comment.author_association }}
         run: |
           set -euo pipefail
-          if [[ ",$LABELS," != *,ci:image:build,* ]]; then
-            echo "::error::fork image PR requires the ci:image:build label"
-            exit 1
+          fail() { echo "::error::$*"; exit 1; }
+
+          read -r state base_ref head_repo author labels < <(
+            gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" \
+              --jq '[.state, .base.ref, .head.repo.full_name, .user.login,
+                     ([.labels[].name] | join(","))] | @tsv'
+          )
+
+          [ "$state" = open ] || fail "pull request is $state"
+          [ "$base_ref" = main ] || \
+            fail "pull request must target main, got $base_ref"
+
+          case "$ASSOCIATION" in
+            OWNER|MEMBER|COLLABORATOR) ;;
+            *)
+              [ "$COMMENTER" = "$author" ] || \
+                fail "only the pull request author or a maintainer can start the image build"
+              ;;
+          esac
+
+          if [ "$head_repo" != "$REPOSITORY" ]; then
+            case ",$labels," in
+              *,ci:image:build,*) ;;
+              *) fail "fork image PR requires the ci:image:build label" ;;
+            esac
           fi
 
   dispatch:
@@ -52,10 +73,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+          ref: refs/pull/${{ github.event.issue.number }}/merge
           fetch-depth: 0
           persist-credentials: false
-          allow-unsafe-pr-checkout: true
 
       - uses: ./.github/actions/setup-ci
 
@@ -82,7 +102,8 @@ jobs:
     uses: ./.github/workflows/image-pipeline.yml
     with:
       image_id: ${{ matrix.image_id }}
-      checkout_ref: refs/pull/${{ github.event.pull_request.number }}/merge
+      checkout_ref: refs/pull/${{ github.event.issue.number }}/merge
+      promote: false
     secrets:
       SWR_USERNAME: ${{ secrets.SWR_USERNAME }}
       SWR_PASSWORD: ${{ secrets.SWR_PASSWORD }}
@@ -92,7 +113,6 @@ jobs:
     needs: [approval, dispatch, image]
     if: >-
       always() &&
-      github.event.pull_request.state == 'open' &&
       needs.approval.result != 'skipped'
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 5
