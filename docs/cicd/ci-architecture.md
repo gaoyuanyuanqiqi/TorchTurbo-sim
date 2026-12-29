@@ -162,14 +162,14 @@ PR Image 一列以 PR 下评论 `/ci-image-build` 为前提；没有评论就不
 | Nightly 定时 | 每天北京时间 `00:17`（UTC `16:17`）由 `schedule` 触发 | 使用 `nightly` profile 复用 `test-pipeline.yml`；运行 `slow` 用例并保存 checkpoint；不构建或 promote 镜像 |
 | Nightly 手动 | `workflow_dispatch` 触发 `nightly.yml` | 同 Nightly 定时 |
 | 镜像手动流程 | `workflow_dispatch` 触发 `image-pipeline.yml`，输入已配置的 Dockerfile | 构建或复用 content tag；执行候选测试；测试通过后 promote 稳定 alias |
-| 镜像 PR 构建 | PR 下评论 `/ci-image-build`；fork PR 需带 `ci:image:build` 标签 | 校验评论者与标签；构建或复用 content tag；执行候选测试；不 promote |
+| 镜像 PR 构建 | PR 下评论 `/ci-image-build`；fork PR 由作者触发时需带 `ci:image:build` 标签 | 校验评论者与标签；构建或复用 content tag；执行候选测试；不 promote |
 | 合入 `main` | `docker/npu/Dockerfile*` 随 PR 合入 `main` | `image-promote.yml` promote 已配置且存在的镜像；未映射或已删除的 Dockerfile 跳过；配置不一致时失败 |
 | PR Ruff 检查 | 面向 `main` 的 PR 或手动触发 `check-pr-code.yml` | 对实际净变更中的 Python 文件执行 `ruff check`；无 Python 变更时跳过 |
 
 补充说明：
 
 - 镜像构建由 PR 评论 `/ci-image-build` 触发；只有 PR 作者或维护者（`OWNER`、`MEMBER`、`COLLABORATOR`）可以触发。
-- Fork PR 还需维护者先加 `ci:image:build` 标签；同仓 PR 不要求。
+- Fork PR 由作者触发时，需维护者先加 `ci:image:build` 标签；维护者自己评论不需要标签；同仓 PR 不要求。
 - 删除 Dockerfile 时必须同步清理 `ci_config.yml` 中的映射及 profile 引用；否则配置加载失败是预期行为。
 - `mixed` 仅按 `ci_config.yml` 中配置的镜像拆分：发生变更的配置镜像由 PR Image 构建并测试；其余未变化的配置镜像由 PR Code 测试。
 - 纯 Dockerfile 变更不触发 `pr-code.yml`；同时修改文档时，`pr-code.yml` 会触发，但 `image` 和 `docs_only` 场景不会运行测试用例。

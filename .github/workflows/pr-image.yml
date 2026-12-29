@@ -48,15 +48,15 @@ jobs:
             *)
               [ "$COMMENTER" = "$author" ] || \
                 fail "only the pull request author or a maintainer can start the image build"
+
+              if [ "$head_repo" != "$REPOSITORY" ]; then
+                case ",$labels," in
+                  *,ci:image:build,*) ;;
+                  *) fail "fork image PR requires the ci:image:build label" ;;
+                esac
+              fi
               ;;
           esac
-
-          if [ "$head_repo" != "$REPOSITORY" ]; then
-            case ",$labels," in
-              *,ci:image:build,*) ;;
-              *) fail "fork image PR requires the ci:image:build label" ;;
-            esac
-          fi
 
   dispatch:
     name: Select images
